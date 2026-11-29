@@ -1,0 +1,26 @@
+# Packages needed to run shiny_dashboard_draft.py
+# Install with:  pip install -r requirements.txt
+
+# data
+numpy
+pandas>=2.0
+jinja2              # pandas needs this to render the styled heatmap table
+
+# plotting
+matplotlib
+seaborn
+plotly>=5.0
+
+# maps
+geopandas
+contextily
+
+# Shiny dashboard
+shiny>=1.0
+shinywidgets        # shows the Plotly charts inside Shiny
+faicons             # Font Awesome icons in the value boxes and info popovers
+uvicorn             # web server (installed with shiny, imported directly in the script)
+
+# notebook packages still imported at the top of the script
+ipywidgets
+ipython
