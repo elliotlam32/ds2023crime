@@ -19,11 +19,6 @@ district_gdf = gpd.read_file('PoliceDistrictDec2012_20261112.geojson')  # read g
 
 #data cleaning
 df = pd.read_csv('Crimes_-_2001_to_Present_20261110.csv')
-# keep the time of day for the hour x weekday heatmap, then trim Date to MM/DD/YYYY
-_dt = pd.to_datetime(df['Date'], format='%m/%d/%Y %I:%M:%S %p')
-df['hour'] = _dt.dt.hour
-df['weekday'] = _dt.dt.dayofweek   # 0 = Monday
-del _dt
 df['Date'] = df['Date'].str[:10]
 df['month'] = df['Date'].str[:2]
 df['month'] = df['month'].astype("str")
@@ -42,7 +37,6 @@ YEARLY_CITY = df.groupby("Year")[["Arrest", "Domestic"]].mean() * 100
 YEARLY_DISTRICT = df.groupby(["District", "Year"])[["Arrest", "Domestic"]].mean() * 100
 
 import threading, time
-import calendar, math
 import uvicorn
 from IPython.display import IFrame
 from matplotlib.figure import Figure   # build figures without pyplot (safe inside the server thread)
@@ -59,7 +53,6 @@ REF = "#555555"        # city-wide reference values (dotted lines)
 SELECT = "#1f4e79"     # whatever the user selected (district line, chosen crime type)
 CATEGORY_SCALE = "Purples_r"   # crime-type slices in the pie chart
 COUNT = "#6a51a3"              # how many incidents (bars of counts), same purple family as the pie
-COUNT_SCALE = [[0, "#f2f0f7"], [1, COUNT]]   # shaded district map and heatmap of incident counts
 
 # ---------------------------------------------------------------- lookups
 # Chicago police district names, so the dropdown means something to non-locals
@@ -76,9 +69,6 @@ EXCLUDED_DISTRICTS = [31, 61]
 REAL_DISTRICTS = [d for d in sorted(df["District"].dropna().unique().astype(int))
                   if d not in EXCLUDED_DISTRICTS]
 
-WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-WEEKDAYS_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-HOUR_LABELS = (["12am"] + [f"{h}am" for h in range(1, 12)] + ["12pm"] + [f"{h}pm" for h in range(1, 12)])
 
 YEARS = {str(y): str(y) for y in range(2019, 2027)}
 YEARS[str(PARTIAL_MONTH[0])] = f"{PARTIAL_MONTH[0]} (partial: through {last_date:%b} {last_date.day})"
@@ -189,7 +179,7 @@ data_note = ui.p(
     f"The latest year is incomplete: the data ends on {LAST_DATE_TEXT}. "
     "Districts 31 and 61 have very few incidents, so they are left out of the district list and "
     "the district averages, but they are still counted in city-wide totals.",
-    class_="small text-muted",
+    class_="small text-muted mt-3 mb-0",
 )
 
 # ---------------------------------------------------------------- About page
@@ -220,6 +210,7 @@ about_header = ui.div(
                         "Key variables: date, crime type, arrest, domestic, police district, "
                         "location (latitude/longitude)",
                         "Limitations: reported crime only; 2026 is a partial year"),
+            data_note,
         ),
         ui.card(
             ui.card_header("Project goals and research questions"),
@@ -251,7 +242,7 @@ dashboard_page = ui.layout_sidebar(
         ),
         ui.h4("Specific Filters", style="margin: 0;"),
         ui.hr(style="margin: 0;"),
-        ui.input_slider("n", "Number of crime types", 1, 14, DEFAULTS["n"]),
+        ui.input_slider("n", "Number of crime types (Pie Chart)", 1, 14, DEFAULTS["n"]),
         ui.input_selectize("crime", "Crime type", CRIME_CHOICES, selected=DEFAULTS["crime"]),
         ui.input_action_button("reset", "Reset filters"),
         open="desktop",
@@ -269,25 +260,13 @@ dashboard_page = ui.layout_sidebar(
     ),
     # ================= Q1
     section("1. Which types of crime are committed most?"),
-    ui.layout_columns(
-        ui.card(
-            header_with_info("Which crimes are most common?",
-                             "Top: the top N crime types for the selected year and district. Bottom: what's inside 'Other'. "
-                             "Slices under 8% aren't labeled; hover over them to see the crime type. "
-                             "The crime type picked in the sidebar is pulled out and outlined in blue."),
-            output_widget("pie"),
-            full_screen=True,
-        ),
-        ui.card(
-            header_with_info("Which crimes are most common? (bar version)",
-                             "The same top N crime types as the pie, as a sorted bar chart so sizes are easy to "
-                             "compare. The number is the incident count; ▲/▼ is the change vs. last year "
-                             "(vs. the same stretch of last year for the partial year). The crime type picked "
-                             "in the sidebar is blue.", new=True),
-            output_widget("count_bar"),
-            full_screen=True,
-        ),
-        col_widths=[6, 6],
+    ui.card(
+        header_with_info("Which crimes are most common?",
+                         "Left: the top N crime types for the selected year and district. Right: what's inside 'Other'. "
+                         "Slices under 8% aren't labeled; hover over them to see the crime type and count. "
+                         "The crime type picked in the sidebar is pulled out and outlined in blue."),
+        output_widget("pie"),
+        full_screen=True,
     ),
     # ================= Q2
     section("2. Which types of crime are most likely to end in an arrest?"),
@@ -308,7 +287,7 @@ dashboard_page = ui.layout_sidebar(
             header_with_info("Do arrest rates differ by district?",
                              "Share of incidents of the selected crime type that ended in an arrest, in each "
                              "police district, for the selected year. The selected district is outlined in blue. "
-                             "Hover for the district name and counts.", new=True),
+                             "Hover for the district name and counts."),
             output_widget("district_arrest"),
             full_screen=True,
         ),
@@ -318,7 +297,7 @@ dashboard_page = ui.layout_sidebar(
         header_with_info("Are arrests becoming more or less common?",
                          "Red: arrest rate for the selected crime type in each year, for the selected district "
                          "(or all of Chicago). Grey dashed: all crime types combined. The selected year has a "
-                         "larger marker. 2026 is a partial year.", new=True),
+                         "larger marker. 2026 is a partial year."),
         output_widget("arrest_trend"),
         full_screen=True,
     ),
@@ -335,16 +314,15 @@ dashboard_page = ui.layout_sidebar(
         ui.card(
             header_with_info("Which districts have the most incidents?",
                              "Number of incidents of the selected crime type in each police district for the "
-                             "selected year, busiest at the top. ▲/▼ is the change vs. last year (vs. the same "
-                             "stretch of last year for the partial year). The selected district is blue. "
-                             "These are counts, not rates: districts differ in size and population.", new=True),
+                             "selected year, busiest at the top. The selected district is blue. "
+                             "These are counts, not rates: districts differ in size and population."),
             output_widget("district_bar"),
             full_screen=True,
         ),
         ui.card(
             header_with_info("What kinds of places?",
                              "The 10 most common types of place (as recorded by police) for the selected crime "
-                             "type, year and district, as a share of all those incidents.", new=True),
+                             "type, year and district, as a share of all those incidents."),
             output_widget("places"),
             full_screen=True,
         ),
@@ -363,33 +341,6 @@ dashboard_page = ui.layout_sidebar(
         output_widget("line"),
         full_screen=True,
     ),
-    ui.card(
-        header_with_info("Does the same seasonal pattern repeat every year?",
-                         "Incidents per month of the selected crime type for every year since 2019, in the "
-                         "selected district (or all of Chicago). The selected year is blue; other years are grey. "
-                         f"2026 stops at the last full month (the data ends on {LAST_DATE_TEXT}).", new=True),
-        output_widget("years_line"),
-        full_screen=True,
-    ),
-    ui.card(
-        header_with_info("What time of day and day of week?",
-                         "Incidents of the selected crime type by hour of day and day of week, for the selected "
-                         "year and district: darker = more. Note: about 3% of all incidents are logged at exactly "
-                         "12:00 AM, often because the real time is unknown, so the 12am column is inflated. "
-                         "The title ignores the 12am column for that reason.", new=True),
-        output_widget("hour_heatmap"),
-        full_screen=True,
-    ),
-    ui.card(
-        header_with_info("Which crime types are most seasonal?",
-                         "For the 8 most common crime types (plus the one picked in the sidebar, in blue): how much "
-                         "busier or quieter each calendar month is than that crime's average month, using "
-                         "incidents per day so shorter months don't look quieter. Uses all full years "
-                         "(2019–2025) in the selected district; the Year filter doesn't apply here.", new=True),
-        output_widget("seasonality"),
-        full_screen=True,
-    ),
-    data_note,
     fillable=False,
 )
 
@@ -405,7 +356,6 @@ PAGE_CSS = """
 app_ui = ui.page_fluid(
     ui.tags.style(PAGE_CSS),
     about_header,
-    ui.h2("Crime in Chicago Dashboard", id="dashboard", class_="mb-2"),
     dashboard_page,
     title="Chicago Crime Dashboard",
 )
@@ -495,12 +445,18 @@ def server(input, output, session):
         return f"same period {prev}" if is_partial() else str(prev)
 
     # where the selected district ranks among the 22 districts, e.g. "4th highest" or "2nd lowest"
-    def district_rank(values, high="highest", low="lowest"):
+    # e.g. "Ranks 4th of 22 Chicago districts" (1st = highest; the info popovers say so)
+    def district_rank(values):
         n = len(REAL_DISTRICTS)
         rank = int(values.reindex(REAL_DISTRICTS).rank(ascending=False, method="min")[district()])
-        if rank <= (n + 1) // 2:
-            return f"{ordinal(rank)} {high} of {n} districts"
-        return f"{ordinal(n - rank + 1)} {low} of {n} districts"
+        return f"Ranks {ordinal(rank)} of {n} Chicago districts"
+
+    # popover sentence explaining what the rank means (only when a district is selected)
+    def rank_note_text(what):
+        if district() == "All":
+            return ""
+        return (f" Rank: 1st = {what} among Chicago's {len(REAL_DISTRICTS)} police districts "
+                f"(districts 31 and 61 are left out).")
 
     # shared logic for the two rate KPIs (arrest rate, domestic share)
     def rate_change(col):
@@ -544,7 +500,7 @@ def server(input, output, session):
     def ctx_total():
         if district() != "All":
             share = len(filtered_df()) / max(len(year_df()), 1) * 100
-            return f"{share:.1f}% of Chicago's total · {district_rank(year_df().groupby('District').size(), 'busiest', 'quietest')}"
+            return f"{share:.1f}% of Chicago's total · {district_rank(year_df().groupby('District').size())}"
         if is_partial():
             return f"Partial year: data ends {last_date:%b} {last_date.day}"
         return f"{int(input.year()) - 1}: {len(prev_year_df()):,}" if has_prev_year() else "2019 onward only"
@@ -601,7 +557,8 @@ def server(input, output, session):
         d = filtered_df()
         return (f"{int(d['Arrest'].sum()):,} of {len(d):,} incidents in {place()} during "
                 f"{input.year()} led to an arrest. {GLOSSARY['Arrest']} "
-                f"The change is in percentage points (pts) vs. last year{same_period_note()}.")
+                f"The change is in percentage points (pts) vs. last year{same_period_note()}."
+                + rank_note_text("the highest arrest rate"))
 
     @render.text
     def info_total():
@@ -611,7 +568,7 @@ def server(input, output, session):
             text += (f" {input.year()} is incomplete (the data ends on {LAST_DATE_TEXT}), so the change "
                      f"compares it to the same stretch of {int(input.year()) - 1} (January 1 to "
                      f"{last_date:%B} {last_date.day}), not the full year.")
-        return text
+        return text + rank_note_text("the most incidents")
 
     @render.text
     def info_month():
@@ -632,7 +589,8 @@ def server(input, output, session):
         d = filtered_df()
         return (f"{int(d['Domestic'].sum()):,} of {len(d):,} incidents in {place()} during "
                 f"{input.year()} were flagged as domestic. {GLOSSARY['Domestic']} "
-                f"The change is in percentage points (pts) vs. last year{same_period_note()}.")
+                f"The change is in percentage points (pts) vs. last year{same_period_note()}."
+                + rank_note_text("the highest domestic share"))
 
     # ---------------- pie charts
     @render_plotly
@@ -649,11 +607,11 @@ def server(input, output, session):
         title = f"{leaders} make up {share:.0%} of incidents ({where()})" if k > 1 else \
                 f"{leaders} makes up {share:.0%} of incidents ({where()})"
 
-        # two pies stacked top/bottom
-        fig = make_subplots(rows=2, cols=1, specs=[[{"type": "domain"}], [{"type": "domain"}]],
-                            subplot_titles=[title, f'What\'s inside "Other" ({where()})'],
-                            vertical_spacing=0.08)
-        for row, data in [(1, top), (2, rest)]:
+        # two pies side by side: top N on the left, what's inside "Other" on the right
+        fig = make_subplots(rows=1, cols=2, specs=[[{"type": "domain"}, {"type": "domain"}]],
+                            subplot_titles=[f"Top {n} crime types", 'What\'s inside "Other"'],
+                            horizontal_spacing=0.06)
+        for col, data in [(1, top), (2, rest)]:
             if not len(data):
                 continue
             pct = data / data.sum() * 100
@@ -674,9 +632,10 @@ def server(input, output, session):
                                       width=[3 if c else 1 for c in chosen])),
                 pull=[0.08 if c else 0 for c in chosen],
                 sort=False, direction="clockwise",
-            ), row=row, col=1)
-        fig.update_layout(height=650, showlegend=False, margin=dict(l=10, r=10, t=40, b=10))
-        fig.update_annotations(font_size=13)
+            ), row=1, col=col)
+        fig.update_layout(title=dict(text=title, font_size=15), height=520, showlegend=False,
+                          margin=dict(l=10, r=10, t=90, b=10))
+        fig.update_annotations(font_size=13, yshift=10)
         return fig
 
     # ---------------- 100% stacked bar: arrest rate per crime type, with total counts to the right
@@ -734,22 +693,14 @@ def server(input, output, session):
             fig.add_shape(type="line", xref="paper", x0=-0.3, x1=1, yref="y",
                           y0=len(g) - 0.5, y1=len(g) - 0.5, line=dict(color=REF, width=1))
 
-        # finding title: which crime types end in arrest most and least often
-        if len(g) >= 2:
-            title = (f"{names[-1]} ends in arrest most often ({g['rate'].iloc[-1]:.0%}); "
-                     f"{names[0]} least often ({g['rate'].iloc[0]:.0%})")
-        else:
-            title = f"Arrest rates by crime type ({where()})"
-
         fig.update_layout(
-            title=dict(text=title, font_size=14),
-            barmode="stack", height=max(450, 28 * len(rows) + 170), bargap=0.25,
+            barmode="stack", height=max(450, 28 * len(rows) + 140), bargap=0.25,
             xaxis=dict(range=[0, 1.15], tickvals=[0, 0.25, 0.5, 0.75, 1],
                        tickformat=".0%", title="Share of incidents (%)"),
             yaxis=dict(tickfont=dict(size=10), tickmode="array", tickvals=names, ticktext=tick_text,
                        title="Crime type"),
             legend=dict(orientation="h", y=-0.12, yanchor="top", x=0),
-            margin=dict(l=10, r=10, t=70, b=90),
+            margin=dict(l=10, r=10, t=40, b=90),   # no chart title, just room for the "Incidents" label
         )
         fig.update_traces(textfont_size=11, cliponaxis=False)
         return fig
@@ -769,8 +720,8 @@ def server(input, output, session):
         ax0, ax1 = fig.subplots(1, 2)
         for ax, pts, frame, size, alpha in [(ax0, city, district_gdf, 0.7, 0.08),
                                             (ax1, local, selected, 1.2, 0.5)]:
-            district_gdf.boundary.plot(ax=ax, color="grey", linewidth=0.5)
-            selected.boundary.plot(ax=ax, color="black", linewidth=2)
+            district_gdf.boundary.plot(ax=ax, color="grey", linewidth=0.8)
+            selected.boundary.plot(ax=ax, color="black", linewidth=2.5)
             ax.scatter(pts["Longitude"], pts["Latitude"], s=size, alpha=alpha, color="crimson")
             minx, miny, maxx, maxy = frame.total_bounds
             ax.set_xlim(minx - 0.01, maxx + 0.01)
@@ -894,43 +845,6 @@ def server(input, output, session):
 
     # ================================================================ candidate charts ("New" badge)
 
-    # ---------------- Q1: sorted bar of the most common crime types (alternative to the pie)
-    @render_plotly
-    def count_bar():
-        n, crime = input.n(), input.crime()
-        d = filtered_df()
-        total = max(len(d), 1)
-        counts = d["Primary Type"].value_counts().head(n)
-        prev = compare_df()["Primary Type"].value_counts() if has_prev_year() else pd.Series(dtype=int)
-        rows = counts.iloc[::-1]   # Plotly draws the first row at the bottom, so the biggest ends up on top
-        names = [c.title() for c in rows.index]
-        changes = [(v / prev[c] - 1) * 100 if prev.get(c, 0) else None for c, v in rows.items()]
-
-        def short_change(x):
-            if x is None or round(x) == 0:
-                return ""
-            return f"  {'▲' if x > 0 else '▼'}{abs(x):.0f}%"
-
-        text = [f"{v:,}{short_change(x)}" for v, x in zip(rows.values, changes)]
-        hover = [f"<b>{nm}</b><br>{v:,} incidents ({v / total:.1%} of all)"
-                 + (f"<br>{'▲' if x > 0 else '▼'} {abs(x):.1f}% vs. {compare_label()}" if x is not None else "")
-                 for nm, v, x in zip(names, rows.values, changes)]
-        fig = go.Figure(go.Bar(
-            x=rows.values, y=names, orientation="h",
-            marker_color=[SELECT if c == crime else COUNT for c in rows.index],
-            text=text, textposition="outside", cliponaxis=False,
-            hovertext=hover, hoverinfo="text"))
-        title = (f"{names[-1]} is the most common crime type: {rows.iloc[-1] / total:.0%} of incidents ({where()})"
-                 if len(rows) else f"No incidents ({where()})")
-        fig.update_layout(
-            title=dict(text=title, font_size=14),
-            height=max(400, 34 * len(rows) + 150),
-            xaxis=dict(title="Number of incidents (count)",
-                       range=[0, (rows.max() if len(rows) else 1) * 1.35]),
-            yaxis=dict(title="Crime type", tickfont=dict(size=11)),
-            margin=dict(l=10, r=20, t=60, b=50))
-        return fig
-
     # ---------------- Q2: arrest rate in each district
     @render_plotly
     def district_arrest():
@@ -1029,22 +943,10 @@ def server(input, output, session):
     def district_bar():
         counts = (by_crime(year_df()).groupby("District").size()
                     .reindex(REAL_DISTRICTS, fill_value=0).sort_values())   # busiest ends up on top
-        # last year (same stretch of the year for the partial year), for the ▲/▼ change
-        prev = None
-        if has_prev_year():
-            p = by_crime(prev_year_df())
-            if is_partial():
-                p = p[p["md"] <= LAST_MD]
-            prev = p.groupby("District").size()
-
         names = [f"{k} – {DISTRICT_NAMES.get(k, 'Unnamed')}" for k in counts.index]
-        changes = [(v / prev[k] - 1) * 100 if prev is not None and prev.get(k, 0) else None
-                   for k, v in counts.items()]
-        text = [f"{v:,}" + (f"  {'▲' if x > 0 else '▼'}{abs(x):.0f}%" if x is not None and round(x) != 0 else "")
-                for v, x in zip(counts.values, changes)]
+        text = [f"{v:,}" for v in counts.values]
         hover = [f"<b>District {nm}</b><br>{v:,} incidents ({v / max(counts.sum(), 1):.1%} of the city)"
-                 + (f"<br>{'▲' if x > 0 else '▼'} {abs(x):.1f}% vs. {compare_label()}" if x is not None else "")
-                 for nm, v, x in zip(names, counts.values, changes)]
+                 for nm, v in zip(names, counts.values)]
         chosen = [k == district() for k in counts.index]
         tick_text = [f"<b><span style='color:{SELECT}'>{nm}</span></b>" if c else nm
                      for nm, c in zip(names, chosen)]
@@ -1054,22 +956,12 @@ def server(input, output, session):
             marker_color=[SELECT if c else COUNT for c in chosen],
             text=text, textposition="outside", cliponaxis=False, textfont_size=10,
             hovertext=hover, hoverinfo="text"))
-        if counts.sum() > 0:
-            top, low = int(counts.index[-1]), int(counts.index[0])
-            ratio = counts.iloc[-1] / counts.iloc[0] if counts.iloc[0] else None
-            of_crime = "" if input.crime() == ALL_CRIMES else f" of {crime_phrase()}"
-            title = (f"District {top} ({DISTRICT_NAMES.get(top, 'Unnamed')}) had the most incidents{of_crime}"
-                     + (f", {ratio:.{1 if ratio < 10 else 0}f}× as many as District {low} ({DISTRICT_NAMES.get(low, 'Unnamed')})"
-                        if ratio else "")
-                     + f" ({input.year()})")
-        else:
-            title = f"No {crime_phrase()} incidents in {input.year()}"
         fig.update_layout(
-            title=dict(text=title, font_size=14), height=600,
+            height=600,
             xaxis=dict(title="Number of incidents (count)", range=[0, max(counts.max(), 1) * 1.3]),
             yaxis=dict(title="Police district", tickmode="array", tickvals=names, ticktext=tick_text,
                        tickfont=dict(size=10)),
-            margin=dict(l=10, r=20, t=60, b=50))
+            margin=dict(l=10, r=20, t=20, b=50))
         return fig
 
     # ---------------- Q3: what kinds of places
@@ -1085,133 +977,12 @@ def server(input, output, session):
             text=[f"{v:.0%}" for v in share], textposition="outside", cliponaxis=False,
             hovertext=[f"<b>{nm}</b><br>{c:,} incidents ({v:.1%})" for nm, c, v in zip(names, top, share)],
             hoverinfo="text"))
-        title = (f"{names[-1]} is the most common place for {crime_phrase()} "
-                 f"({share.iloc[-1]:.0%} of incidents, {where()})" if len(top)
-                 else f"No {crime_phrase()} incidents ({where()})")
         fig.update_layout(
-            title=dict(text=title, font_size=14), height=600,
+            height=600,
             xaxis=dict(title="Share of incidents (%)", tickformat=".0%",
                        range=[0, (share.max() if len(share) else 0.1) * 1.25]),
             yaxis=dict(title="Type of place", tickfont=dict(size=10)),
-            margin=dict(l=10, r=20, t=60, b=50))
-        return fig
-
-    # ---------------- Q4: every year's monthly counts on one chart
-    @render_plotly
-    def years_line():
-        d = by_crime(district_all_years())
-        years = list(range(int(min(YEARS)), PARTIAL_MONTH[0] + 1))
-        pv = (d.assign(m=d["month"].astype(int)).groupby(["Year", "m"]).size()
-                .unstack(fill_value=0)
-                .reindex(index=years, columns=range(1, 13), fill_value=0)
-                .astype(float))
-        # the partial year stops at its last full month
-        pv.loc[PARTIAL_MONTH[0], [m for m in range(1, 13) if m >= PARTIAL_MONTH[1]]] = np.nan
-        sel_year = int(input.year())
-
-        fig = go.Figure()
-        for y in sorted(years, key=lambda y: y == sel_year):   # selected year drawn last (on top)
-            chosen = y == sel_year
-            name = f"{y} (COVID-19)" if y == 2020 else (f"{y} (partial)" if y == PARTIAL_MONTH[0] else str(y))
-            fig.add_trace(go.Scatter(
-                x=list(range(1, 13)), y=pv.loc[y].values, name=name, mode="lines", legendrank=y,
-                line=dict(color=SELECT if chosen else BASE, width=3.5 if chosen else 1.5),
-                hovertemplate="%{y:,.0f}<extra>" + name + "</extra>"))
-        # the spring 2020 dip lines up with Illinois' COVID-19 stay-at-home order
-        if 2020 in pv.index and pv.loc[2020, 4] > 0:
-            fig.add_annotation(x=4, y=pv.loc[2020, 4], text="2020: COVID-19 stay-at-home order",
-                               showarrow=True, arrowhead=0, ay=40, font=dict(size=10, color="#666"))
-
-        full = [y for y in years if y != PARTIAL_MONTH[0] and pv.loc[y].sum() > 0]
-        if full:
-            peaks = pv.loc[full].idxmax(axis=1)
-            mode_month = int(peaks.mode().iloc[0])
-            k = int((peaks == mode_month).sum())
-            title = (f"{crime_label()} in {place()} peaked in {MONTHS[mode_month - 1]} in {k} of "
-                     f"{len(full)} full years")
-        else:
-            title = f"{crime_label()} per month, every year, in {place()}"
-        fig.update_layout(
-            title=dict(text=title, font_size=15), height=450, hovermode="x unified",
-            xaxis=dict(title="Month", tickmode="array", tickvals=list(range(1, 13)),
-                       ticktext=[m[:3] for m in MONTHS], range=[0.7, 12.3]),
-            yaxis=dict(title="Incidents per month (count)", rangemode="tozero"),
-            margin=dict(l=10, r=10, t=60, b=40))
-        return fig
-
-    # ---------------- Q4: hour of day x day of week
-    @render_plotly
-    def hour_heatmap():
-        d = by_crime(filtered_df())
-        pt = (d.groupby(["weekday", "hour"]).size().unstack(fill_value=0)
-                .reindex(index=range(7), columns=range(24), fill_value=0))
-        fig = go.Figure(go.Heatmap(
-            z=pt.values, x=HOUR_LABELS, y=WEEKDAYS, colorscale=COUNT_SCALE, xgap=1, ygap=1,
-            colorbar=dict(title="Incidents"),
-            hovertemplate="%{y} %{x}<br>%{z:,} incidents<extra></extra>"))
-        # the 12am column is inflated by reports with unknown times, so leave it out of the finding
-        no_midnight = pt.drop(columns=0)
-        if no_midnight.values.sum() > 0:
-            day, col = np.unravel_index(no_midnight.values.argmax(), no_midnight.shape)
-            title = (f"{crime_label()} is most common on {WEEKDAYS_FULL[day]}s around "
-                     f"{HOUR_LABELS[no_midnight.columns[col]]} ({where()})")
-        else:
-            title = f"No {crime_phrase()} incidents ({where()})"
-        fig.update_layout(
-            title=dict(text=title, font_size=15), height=420,
-            xaxis=dict(title="Hour of day", tickmode="array", tickvals=HOUR_LABELS[::2], tickangle=0),
-            yaxis=dict(title="Day of week", autorange="reversed"),
-            margin=dict(l=10, r=10, t=60, b=50))
-        return fig
-
-    # ---------------- Q4: which crime types are most seasonal (small multiples)
-    @render_plotly
-    def seasonality():
-        crime = input.crime()
-        d = district_all_years()
-        d = d[d["Year"] < PARTIAL_MONTH[0]]   # full years only
-        years = sorted(d["Year"].unique())
-        top = list(d["Primary Type"].value_counts().head(8).index)
-        if crime != ALL_CRIMES and crime not in top:
-            top.append(crime)
-        # incidents per day in each calendar month, so short February doesn't look like a dip
-        days = pd.Series({m: sum(calendar.monthrange(int(y), m)[1] for y in years) for m in range(1, 13)})
-        per_day = (d[d["Primary Type"].isin(top)].assign(m=lambda x: x["month"].astype(int))
-                     .groupby(["Primary Type", "m"]).size().unstack(fill_value=0)
-                     .reindex(index=top, columns=range(1, 13), fill_value=0)
-                     .div(days, axis=1))
-        # % above/below that crime's average month
-        index = per_day.div(per_day.mean(axis=1).replace(0, np.nan), axis=0) * 100 - 100
-
-        cols = 3
-        n_rows = math.ceil(len(top) / cols)
-        fig = make_subplots(rows=n_rows, cols=cols, shared_xaxes=True, shared_yaxes=True,
-                            subplot_titles=[c.title() for c in top],
-                            vertical_spacing=0.1, horizontal_spacing=0.04)
-        for i, c in enumerate(top):
-            r, col = i // cols + 1, i % cols + 1
-            fig.add_hline(y=0, line=dict(color=BASE, width=1), row=r, col=col)
-            fig.add_trace(go.Scatter(
-                x=list(range(1, 13)), y=index.loc[c].values, mode="lines", showlegend=False,
-                line=dict(color=SELECT if c == crime else COUNT, width=3 if c == crime else 2),
-                hovertemplate="%{y:+.0f}% vs. average month<extra>" + c.title() + "</extra>"),
-                row=r, col=col)
-
-        swing = (index.max(axis=1) - index.min(axis=1)).dropna()
-        if len(swing) and years:
-            most = swing.idxmax()
-            peak_m = int(index.loc[most].idxmax())
-            title = (f"{most.title()} is the most seasonal: {MONTHS[peak_m - 1]} runs "
-                     f"{index.loc[most].max():.0f}% above its average month in {place()} ({years[0]}–{years[-1]})")
-        else:
-            title = f"Seasonal pattern by crime type in {place()}"
-        fig.update_xaxes(tickmode="array", tickvals=[1, 4, 7, 10], ticktext=["Jan", "Apr", "Jul", "Oct"])
-        fig.update_yaxes(ticksuffix="%")
-        for r in range(1, n_rows + 1):
-            fig.update_yaxes(title_text="vs. avg month", row=r, col=1)
-        fig.update_annotations(font_size=12)
-        fig.update_layout(title=dict(text=title, font_size=15), height=230 * n_rows + 110,
-                          margin=dict(l=10, r=10, t=90, b=40))
+            margin=dict(l=10, r=20, t=20, b=50))
         return fig
 
     # reset button puts every input back to its default
