@@ -12,6 +12,7 @@ install git lfs in directory with repo
 - go through checklist
 - make sure the visualizations answer questions
 - fix or change the bottom left matrix plot/wide table
+- Replace Graph titles with better naming schemes
 
 
 **Download Instructions for Data**
