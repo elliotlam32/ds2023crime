@@ -1,8 +1,11 @@
 # ds2023crime
 public repo for group project. 
+
 binder url
 
-https://hub.gesis.mybinder.org/user/elliotlam32-ds2023_crime_binder-tft3hq94/voila/render/voila_playground.ipynb?token=DWA1W5xCRQOWbKbrL8chbA
+[https://hub.gesis.mybinder.org/user/elliotlam32-ds2023_crime_binder-tft3hq94/voila/render/voila_playground.ipynb?token=DWA1W5xCRQOWbKbrL8chbA
+](https://mybinder.org/v2/gh/elliotlam32/ds2023_crime_binder/HEAD?urlpath=voila%2Frender%2Fvoila_playground.ipynb)
+
 # instructions
 
 use "pip install -r requirements.txt" to install required packages
