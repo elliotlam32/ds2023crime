@@ -1,15 +1,14 @@
 #import packages
-import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
 import plotly.express as px
-from ipywidgets import interact, Layout
-import ipywidgets as widgets
-from IPython.display import display, HTML
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import geopandas as gpd
 import contextily as ctx
+from matplotlib.figure import Figure   # build figures without pyplot (safe inside the server thread)
+from shiny import App, ui, render, reactive
+from shinywidgets import output_widget, render_plotly
+from faicons import icon_svg as icon
 
 #pull api key
 with open('carto_key.txt') as f:
@@ -21,7 +20,6 @@ district_gdf = gpd.read_file('PoliceDistrictDec2012_20261112.geojson')  # read g
 df = pd.read_csv('Crimes_-_2001_to_Present_20261110.csv')
 df['Date'] = df['Date'].str[:10]
 df['month'] = df['Date'].str[:2]
-df['month'] = df['month'].astype("str")
 
 # the data stops partway through its last month (it was downloaded mid-month),
 # so the line chart leaves that month off instead of showing a fake drop
@@ -32,18 +30,9 @@ LAST_DATE_TEXT = f"{last_date:%B} {last_date.day}, {last_date.year}"
 df['md'] = df['Date'].str[:2].astype(int) * 100 + df['Date'].str[3:5].astype(int)
 LAST_MD = last_date.month * 100 + last_date.day
 
-# yearly arrest and domestic rates (%), city-wide and per district, for "highest/lowest since" notes
+# yearly arrest and domestic rates (%), city-wide and per district, for the KPI context lines
 YEARLY_CITY = df.groupby("Year")[["Arrest", "Domestic"]].mean() * 100
 YEARLY_DISTRICT = df.groupby(["District", "Year"])[["Arrest", "Domestic"]].mean() * 100
-
-import threading, time
-import uvicorn
-from IPython.display import IFrame
-from matplotlib.figure import Figure   # build figures without pyplot (safe inside the server thread)
-from shiny import App, ui, render, reactive
-from shinywidgets import output_widget, render_plotly
-from plotly.subplots import make_subplots
-from faicons import icon_svg as icon
 
 # ---------------------------------------------------------------- color palette
 # each color means ONE thing everywhere on the dashboard:
@@ -63,6 +52,11 @@ DISTRICT_NAMES = {
     17: "Albany Park", 18: "Near North", 19: "Town Hall", 20: "Lincoln", 22: "Morgan Park",
     24: "Rogers Park", 25: "Grand Central",
 }
+
+# district name, e.g. dname(7) -> "Englewood"
+def dname(d):
+    return DISTRICT_NAMES.get(d, "Unnamed")
+
 # districts 31 and 61 have very few incidents (tens to a few hundred a year vs. thousands),
 # so they are left out of the dropdown and the district averages; city totals still include them
 EXCLUDED_DISTRICTS = [31, 61]
@@ -76,37 +70,23 @@ CRIMES = sorted(df["Primary Type"].dropna().unique())
 ALL_CRIMES = "ALL"
 CRIME_CHOICES = {ALL_CRIMES: "All crime types", **{c: c.title() for c in CRIMES}}
 DISTRICTS = {"All": "All of Chicago"}
-DISTRICTS.update({str(d): f"District {d} – {DISTRICT_NAMES.get(d, 'Unnamed')}" for d in REAL_DISTRICTS})
+DISTRICTS.update({str(d): f"District {d} – {dname(d)}" for d in REAL_DISTRICTS})
 MONTHS = ["January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December"]
 DEFAULTS = dict(year="2026", n=8, crime="THEFT", district="All")
 
-# plain-English definitions for the terms used on the dashboard
+# plain-English definitions used in the KPI info popovers
 GLOSSARY = {
     "Arrest": "Someone was arrested for the incident. It does not mean they were charged or convicted.",
     "Domestic": "Police flagged the incident as involving family or household members, "
                 "or current or former partners.",
-    "Theft": "Taking property without force and without breaking in (e.g. shoplifting, pickpocketing).",
-    "Battery": "Physically hurting someone, or insulting or provoking physical contact.",
-    "Assault": "Threatening someone so they fear being hurt, without physical contact.",
-    "Criminal Damage": "Vandalism: deliberately damaging or destroying property such as cars or buildings.",
-    "Motor Vehicle Theft": "Stealing, or trying to steal, a car, truck or motorcycle.",
-    "Deceptive Practice": "Fraud and scams, such as identity theft, credit card fraud and bad checks.",
-    "Other Offense": "A police catch-all category, e.g. phone harassment or violating an order of protection.",
-    "Burglary": "Entering a building, home or garage without permission to commit a crime inside.",
-    "Robbery": "Taking property directly from a person by force or threat of force.",
-    "Weapons Violation": "Illegally carrying, owning or using a gun or other weapon.",
-    "Narcotics": "Possessing, selling or making illegal drugs.",
-    "Criminal Trespass": "Entering or staying on property after being told not to.",
-    "Public Peace Violation": "Disturbing the peace, e.g. disorderly conduct or making threats.",
-    "Interference With Public Officer": "Resisting, obstructing or lying to a police officer.",
 }
 
 
 # small helper: card header with a title on the left and an info popover on the right
-def header_with_info(title, info, new=False):
+def header_with_info(title, info):
     return ui.card_header(
-        ui.span(title, ui.span("New", class_="badge bg-warning text-dark ms-2") if new else None),
+        title,
         ui.popover(icon("circle-info"), info, title=title, placement="left"),
         class_="d-flex justify-content-between align-items-center",
     )
@@ -410,7 +390,7 @@ def server(input, output, session):
     @reactive.calc
     def place():
         d = district()
-        return "Chicago" if d == "All" else f"District {d} ({DISTRICT_NAMES.get(d, 'Unnamed')})"
+        return "Chicago" if d == "All" else f"District {d} ({dname(d)})"
 
     # comparisons only make sense against an earlier year that exists in the data
     @reactive.calc
@@ -444,7 +424,6 @@ def server(input, output, session):
         prev = int(input.year()) - 1
         return f"same period {prev}" if is_partial() else str(prev)
 
-    # where the selected district ranks among the 22 districts, e.g. "4th highest" or "2nd lowest"
     # e.g. "Ranks 4th of 22 Chicago districts" (1st = highest; the info popovers say so)
     def district_rank(values):
         n = len(REAL_DISTRICTS)
@@ -564,7 +543,7 @@ def server(input, output, session):
     def info_total():
         text = (f"Every incident reported to police in {place()} during {input.year()}, "
                 f"all crime types combined.")
-        if int(input.year()) == PARTIAL_MONTH[0]:
+        if is_partial():
             text += (f" {input.year()} is incomplete (the data ends on {LAST_DATE_TEXT}), so the change "
                      f"compares it to the same stretch of {int(input.year()) - 1} (January 1 to "
                      f"{last_date:%B} {last_date.day}), not the full year.")
@@ -579,7 +558,7 @@ def server(input, output, session):
         if district() != "All":
             text += " 'Average district' is the same figure for a typical district (excluding 31 and 61)."
         text += " The change compares it to the same months of last year."
-        if int(input.year()) == PARTIAL_MONTH[0]:
+        if is_partial():
             text += (f" The data ends on {LAST_DATE_TEXT}, so {MONTHS[PARTIAL_MONTH[1] - 1]} "
                      f"is left out because it isn't complete.")
         return text
@@ -708,7 +687,7 @@ def server(input, output, session):
     # two-panel map
     @render.plot
     def map():
-        year, crime, dist = input.year(), input.crime(), district()
+        year, dist = input.year(), district()
         city = by_crime(year_df())
         if dist == "All":
             local, selected = city, district_gdf
@@ -720,8 +699,8 @@ def server(input, output, session):
         ax0, ax1 = fig.subplots(1, 2)
         for ax, pts, frame, size, alpha in [(ax0, city, district_gdf, 0.7, 0.08),
                                             (ax1, local, selected, 1.2, 0.5)]:
-            district_gdf.boundary.plot(ax=ax, color="grey", linewidth=0.8)
-            selected.boundary.plot(ax=ax, color="black", linewidth=2.5)
+            district_gdf.boundary.plot(ax=ax, color="grey", linewidth=0.6)
+            selected.boundary.plot(ax=ax, color="black", linewidth=2)
             ax.scatter(pts["Longitude"], pts["Latitude"], s=size, alpha=alpha, color="crimson")
             minx, miny, maxx, maxy = frame.total_bounds
             ax.set_xlim(minx - 0.01, maxx + 0.01)
@@ -735,7 +714,7 @@ def server(input, output, session):
         fig.tight_layout()
         return fig
 
-    # ---------------- police district key: a grid of district tiles, selected one highlighted
+    # ---------------- police district key: list of districts, selected one highlighted
     @render.ui
     def district_key():
         rows = []
@@ -743,7 +722,7 @@ def server(input, output, session):
             chosen = d == district()
             style = (f"border-left: 4px solid {SELECT}; padding: 0.1rem 0.4rem; "
                      + (f"background: {SELECT}; color: white; font-weight: 700;" if chosen else ""))
-            rows.append(ui.div(ui.tags.b(f"{ordinal(d)} "), DISTRICT_NAMES.get(d, "Unnamed"), style=style))
+            rows.append(ui.div(ui.tags.b(f"{ordinal(d)} "), dname(d), style=style))
         return ui.div(
             *rows,
             ui.p("Districts 31 and 61 aren't listed: they have very few incidents.",
@@ -754,7 +733,7 @@ def server(input, output, session):
     # ---------------- line chart: selected district vs. the average of the other districts
     @render_plotly
     def line():
-        crime, year, dist = input.crime(), int(input.year()), district()
+        year, dist = int(input.year()), district()
         months = list(range(1, 13))
         if year == PARTIAL_MONTH[0]:   # drop the partial month and anything after it
             months = [m for m in months if m < PARTIAL_MONTH[1]]
@@ -843,8 +822,6 @@ def server(input, output, session):
         fig.update_yaxes(title="Incidents per month (count)", rangemode="tozero")
         return fig
 
-    # ================================================================ candidate charts ("New" badge)
-
     # ---------------- Q2: arrest rate in each district
     @render_plotly
     def district_arrest():
@@ -854,7 +831,7 @@ def server(input, output, session):
                .sort_values("rate", ascending=False))   # districts with none of this crime are left out
         labels = [str(int(i)) for i in g.index]
         chosen = [int(i) == district() for i in g.index]
-        hover = [f"<b>District {int(i)} – {DISTRICT_NAMES.get(int(i), 'Unnamed')}</b><br>"
+        hover = [f"<b>District {int(i)} – {dname(int(i))}</b><br>"
                  f"{r:.1%} ended in an arrest ({int(a):,} of {int(t):,})"
                  for i, r, a, t in zip(g.index, g["rate"], g["arrests"], g["total"])]
         fig = go.Figure(go.Bar(
@@ -875,7 +852,7 @@ def server(input, output, session):
         fig.update_layout(
             title=dict(text=title, font_size=14), height=450,
             xaxis=dict(title="Police district (sorted by arrest rate)", type="category",
-                       tickmode="array", tickvals=labels, ticktext=tick_text),
+                       tickmode="array", tickvals=labels, ticktext=tick_text, tickangle=0),
             yaxis=dict(title="Arrest rate (% of incidents)", tickformat=".0%",
                        range=[0, max(g["rate"].max() if len(g) else 0, 0.01) * 1.2]),
             margin=dict(l=10, r=10, t=60, b=50))
@@ -943,7 +920,7 @@ def server(input, output, session):
     def district_bar():
         counts = (by_crime(year_df()).groupby("District").size()
                     .reindex(REAL_DISTRICTS, fill_value=0).sort_values())   # busiest ends up on top
-        names = [f"{k} – {DISTRICT_NAMES.get(k, 'Unnamed')}" for k in counts.index]
+        names = [f"{k} – {dname(k)}" for k in counts.index]
         text = [f"{v:,}" for v in counts.values]
         hover = [f"<b>District {nm}</b><br>{v:,} incidents ({v / max(counts.sum(), 1):.1%} of the city)"
                  for nm, v in zip(names, counts.values)]
