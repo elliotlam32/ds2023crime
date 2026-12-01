@@ -107,9 +107,8 @@ def kpi_box(title, name, showcase):
         ui.p(ui.output_text(f"chg_{name}", inline=True), class_="small mb-0 fw-semibold"),
         ui.p(ui.output_text(f"ctx_{name}", inline=True), class_="small mb-0"),
         showcase=icon(showcase, height="0.9em"),
-        # no max height, so the change and context lines are never cut off;
-        # the min height keeps all four boxes the same size
-        min_height="220px",
+        # no max height, so the change and context lines are never cut off
+        min_height="150px",
     )
 
 # small helper: "▲ 3.2% vs. 2025" style change text
@@ -140,7 +139,7 @@ def ordinal(n):
 
 # small helper: a section heading on the dashboard (one per research question)
 def section(title):
-    return ui.h3(title, class_="mt-4 mb-1")
+    return ui.h5(title, class_="mt-3 mb-1 fw-semibold")
 
 # small helper: "A, B and C"
 def join_names(names):
@@ -158,53 +157,115 @@ data_note = ui.p(
     "and records can be revised after the fact. "
     f"The latest year is incomplete: the data ends on {LAST_DATE_TEXT}. "
     "Districts 31 and 61 have very few incidents, so they are left out of the district list and "
-    "the district averages, but they are still counted in city-wide totals.",
-    class_="small text-muted mt-3 mb-0",
+    "the district averages, but they are still counted in city-wide totals. "
+    "Counts are not adjusted for population or exposure, so they should not be read as individual risk "
+    "or used alone to rank neighborhood safety. This analysis is exploratory and does not establish causation.",
+    class_="small text-muted mt-2 mb-0",
 )
 
-# ---------------------------------------------------------------- About page
-# TEMPORARY placeholder blocks: replace the grey dashed boxes with real content.
-PLACEHOLDER_STYLE = ("border: 2px dashed #bdbdbd; border-radius: 6px; padding: 0.75rem 1rem; "
-                     "color: #666; background: #fafafa;")
+# ---------------------------------------------------------------- Key insights (static)
+# fixed snapshot of the full years 2023–2025; these charts ignore the filters
+INSIGHT_YEARS = "2023–2025"
+insight_df = df[df["Year"].between(2023, 2025)]
+INSIGHT_TOP = insight_df["Primary Type"].value_counts().head(10)
+INSIGHT_MONTHLY = (insight_df.assign(ym=pd.to_datetime(insight_df["Date"], format="%m/%d/%Y")
+                                     .dt.to_period("M"))
+                   .groupby("ym").size())
+INSIGHT_ARREST = (insight_df[insight_df["Primary Type"].isin(INSIGHT_TOP.index)]
+                  .groupby("Primary Type")["Arrest"].mean().sort_values(ascending=False))
 
-def placeholder(label, *hints):
-    return ui.div(
-        ui.tags.b(f"PLACEHOLDER: {label}"),
-        ui.tags.ul(*[ui.tags.li(h) for h in hints], class_="small mb-0 mt-1") if hints else None,
-        style=PLACEHOLDER_STYLE,
+top_name, top_n = INSIGHT_TOP.index[0].title(), INSIGHT_TOP.iloc[0]
+top_share = top_n / len(insight_df)
+peak, low = INSIGHT_MONTHLY.idxmax().to_timestamp(), INSIGHT_MONTHLY.idxmin().to_timestamp()
+hi_arrest, lo_arrest = INSIGHT_ARREST.index[0].title(), INSIGHT_ARREST.index[-1].title()
+
+INSIGHTS = [
+    dict(id="insight_top",
+         title=f"{top_name} is the most reported crime",
+         text=f"{top_n:,} incidents, {top_share:.0%} of everything reported in {INSIGHT_YEARS}. "
+              "The citywide total hides very different kinds of crime."),
+    dict(id="insight_month",
+         title="Crime rises every summer and dips every winter",
+         text=f"The busiest month was {peak:%B %Y} ({INSIGHT_MONTHLY.max():,} incidents); "
+              f"the quietest was {low:%B %Y} ({INSIGHT_MONTHLY.min():,})."),
+    dict(id="insight_arrest",
+         title="Arrest rates depend heavily on the crime",
+         text=f"Of the 10 most common crimes, {hi_arrest} ends in an arrest most often "
+              f"({INSIGHT_ARREST.iloc[0]:.0%}) and {lo_arrest} least often ({INSIGHT_ARREST.iloc[-1]:.0%}). "
+              "This reflects the offense and how it's policed, not police effectiveness."),
+]
+
+# small helper: a small matplotlib figure with the shared static-chart style
+def small_fig():
+    fig = Figure(figsize=(4.2, 2.4), dpi=110)
+    ax = fig.add_subplot()
+    ax.tick_params(labelsize=7)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    return fig, ax
+
+# small helper: a horizontal bar chart of the top crime types, biggest on top
+def small_barh(series, color, fmt, xlabel):
+    fig, ax = small_fig()
+    ax.barh([n.title() for n in series.index[::-1]], series.values[::-1], color=color)
+    ax.bar_label(ax.containers[0], labels=[fmt(v) for v in series.values[::-1]], fontsize=6, padding=2)
+    ax.set_xlim(0, series.max() * 1.25)
+    ax.set_xticks([])
+    ax.spines["bottom"].set_visible(False)
+    ax.set_xlabel(xlabel, fontsize=7)
+    fig.tight_layout(pad=0.4)
+    return fig
+
+def insight_card(item):
+    return ui.card(
+        ui.card_header(item["title"]),
+        ui.output_plot(item["id"], height="230px"),
+        ui.p(item["text"], class_="small mb-0"),
     )
+
+# ---------------------------------------------------------------- About header
+DATASET_URL = "https://data.cityofchicago.org/Public-Safety/Crimes-2001-to-Present/ijzp-q8t2"
 
 # header at the top of the page: title, intro, dataset, goals and research questions
 about_header = ui.div(
-    ui.h1("Chicago Crime Dashboard", class_="mb-0"),
-    ui.p("Reported crime in Chicago, 2019–2026", class_="lead text-muted mb-3"),
-    placeholder("one-paragraph introduction", "What this dashboard is for and who it's for"),
+    ui.h2("Chicago Crime Dashboard", class_="mb-0"),
+    ui.p("Reported crime in Chicago, 2019–2026", class_="text-muted mb-2"),
+    ui.p("Crime affects residents, businesses, and communities across Chicago. However, a citywide "
+         "total alone cannot explain which offenses are most common, when incidents occur, or how "
+         "recorded arrests differ between categories. Our dashboard makes these patterns easier to "
+         "understand through accessible data visualizations."),
+    ui.p(ui.tags.b("Intended audience: "),
+         "residents and citizens of the City of Chicago who want to understand what kinds of crime are "
+         "reported in their city, where and when they happen, and how often they lead to an arrest."),
     ui.layout_columns(
         ui.card(
             ui.card_header("About the dataset"),
-            placeholder("dataset overview",
-                        "Source: City of Chicago Data Portal, 'Crimes – 2001 to Present' "
-                        "(filtered to 2019 onward, downloaded Nov 10, 2026)",
-                        "What it contains: one row per incident reported to Chicago Police "
-                        f"(about {len(df):,} rows, ending {LAST_DATE_TEXT})",
-                        "Key variables: date, crime type, arrest, domestic, police district, "
-                        "location (latitude/longitude)",
-                        "Limitations: reported crime only; 2026 is a partial year"),
+            ui.p("Our data comes from the City of Chicago's ",
+                 ui.a("Crimes – 2001 to Present dataset", href=DATASET_URL, target="_blank"),
+                 ", which contains reported incidents recorded by the Chicago Police Department. "
+                 "Our dashboard focuses on 2019–2026. Each record includes information such as the date, "
+                 "primary crime type, offense description, location description, arrest status, domestic "
+                 "classification, and approximate geographic coordinates.", class_="mb-0"),
             data_note,
         ),
         ui.card(
             ui.card_header("Project goals and research questions"),
-            placeholder("project goal statement", "One or two sentences on what you set out to learn"),
+            ui.p("Our goal is to understand how reported crime varies across categories, time, and "
+                 "locations, and how recorded arrests differ among offenses. Specifically, we ask:",
+                 class_="mb-1"),
             ui.tags.ol(
                 ui.tags.li("Which types of crime are committed most?"),
                 ui.tags.li("Which types of crime are most likely to end in an arrest?"),
                 ui.tags.li("Where does crime happen in Chicago?"),
                 ui.tags.li("How do crime counts change throughout the year?"),
-                class_="mt-3 mb-0",
+                class_="mb-0",
             ),
         ),
         col_widths=[6, 6],
+        gap="0.75rem",
     ),
+    ui.h5(f"Key insights ({INSIGHT_YEARS}, full years only)", class_="mt-2 mb-1 fw-semibold"),
+    ui.layout_columns(*[insight_card(i) for i in INSIGHTS], col_widths=[4, 4, 4], gap="0.75rem"),
     class_="about-header",
 )
 
@@ -212,7 +273,7 @@ about_header = ui.div(
 dashboard_page = ui.layout_sidebar(
     # filters sit next to the charts they control, below the header
     ui.sidebar(
-        ui.h4("Global Filters", style="margin: 0;"),
+        ui.h6("Global Filters", class_="fw-bold mb-0"),
         ui.input_select("year", "Year", YEARS, selected=DEFAULTS["year"]),
         ui.input_select("district", "District", DISTRICTS, selected=DEFAULTS["district"]),
         # police district key, right under the control it explains (collapsed to save space)
@@ -220,14 +281,14 @@ dashboard_page = ui.layout_sidebar(
             ui.accordion_panel("Police district key", ui.output_ui("district_key")),
             open=False,
         ),
-        ui.h4("Specific Filters", style="margin: 0;"),
+        ui.h6("Specific Filters", class_="fw-bold mb-0"),
         ui.hr(style="margin: 0;"),
         ui.input_slider("n", "Number of crime types (Pie Chart)", 1, 14, DEFAULTS["n"]),
         ui.input_selectize("crime", "Crime type", CRIME_CHOICES, selected=DEFAULTS["crime"]),
         ui.input_action_button("reset", "Reset filters"),
         open="desktop",
-        gap="0.5rem",
-        width=300,
+        gap="0.4rem",
+        width=250,
     ),
     # outputs go in the main area
     # row 1: KPI value boxes (filtered by year and district), each with a comparison underneath
@@ -237,6 +298,7 @@ dashboard_page = ui.layout_sidebar(
         kpi_box("Avg incidents / month", "month", "calendar-days"),
         kpi_box("Domestic share", "domestic", "house"),
         fill=False,
+        gap="0.75rem",
     ),
     # ================= Q1
     section("1. Which types of crime are committed most?"),
@@ -287,7 +349,7 @@ dashboard_page = ui.layout_sidebar(
         header_with_info("Where it happened",
                          "Left: the whole city, with the selected district outlined. "
                          "Right: zoomed into the selected district."),
-        ui.output_plot("map", height="600px"),
+        ui.output_plot("map", height="440px"),
         full_screen=True,
     ),
     ui.layout_columns(
@@ -326,8 +388,13 @@ dashboard_page = ui.layout_sidebar(
 
 # page styles: the header gets a light band; the filters stay in view while scrolling the charts
 PAGE_CSS = """
-.about-header { background: #f4f6fa; border-radius: 8px; padding: 1.5rem 1.75rem; margin: 1rem 0 1.5rem; }
+html { font-size: 14px; }   /* smaller base text, closer to a notebook */
+.about-header { background: #f4f6fa; border-radius: 8px; padding: 0.9rem 1.1rem; margin: 0.5rem 0 0.75rem; }
 .about-header .card { background: white; }
+.card { margin-bottom: 0.75rem; }
+.card-header { padding: 0.35rem 0.75rem; font-weight: 600; }
+.card-body { padding: 0.4rem 0.6rem; }
+.bslib-value-box .value-box-value { font-size: 1.6rem; }
 .bslib-sidebar-layout > .sidebar > .sidebar-content { position: sticky; top: 0.5rem;
     max-height: calc(100vh - 1rem); overflow-y: auto; }
 """
@@ -342,6 +409,30 @@ app_ui = ui.page_fluid(
 
 # ---------------------------------------------------------------- server
 def server(input, output, session):
+    # ---------------- Key insights: static, they don't use any inputs
+    @render.plot
+    def insight_top():
+        return small_barh(INSIGHT_TOP, COUNT, lambda v: f"{v:,.0f}", "Reported incidents")
+
+    @render.plot
+    def insight_month():
+        fig, ax = small_fig()
+        x = INSIGHT_MONTHLY.index.to_timestamp()
+        ax.plot(x, INSIGHT_MONTHLY.values, color=COUNT, linewidth=1.5)
+        ax.scatter([peak], [INSIGHT_MONTHLY.max()], color=COUNT, s=12, zorder=3)
+        ax.set_ylim(0, INSIGHT_MONTHLY.max() * 1.15)
+        years = [pd.Timestamp(y, 7, 1) for y in (2023, 2024, 2025)]   # one label per year, mid-year
+        ax.set_xticks(years, [str(y.year) for y in years])
+        ax.yaxis.set_major_formatter(lambda v, _: f"{v / 1000:.0f}k")
+        ax.set_ylabel("Incidents per month", fontsize=7)
+        ax.grid(axis="y", alpha=0.25)
+        fig.tight_layout(pad=0.4)
+        return fig
+
+    @render.plot
+    def insight_arrest():
+        return small_barh(INSIGHT_ARREST, ARREST, lambda v: f"{v:.0%}", "Share ending in an arrest")
+
 
     # reactive calcs: filtered data is computed once and shared by every output that uses it
     @reactive.calc
@@ -612,8 +703,8 @@ def server(input, output, session):
                 pull=[0.08 if c else 0 for c in chosen],
                 sort=False, direction="clockwise",
             ), row=1, col=col)
-        fig.update_layout(title=dict(text=title, font_size=15), height=520, showlegend=False,
-                          margin=dict(l=10, r=10, t=90, b=10))
+        fig.update_layout(title=dict(text=title, font_size=15), height=400, showlegend=False,
+                          margin=dict(l=10, r=10, t=70, b=10))
         fig.update_annotations(font_size=13, yshift=10)
         return fig
 
@@ -673,13 +764,13 @@ def server(input, output, session):
                           y0=len(g) - 0.5, y1=len(g) - 0.5, line=dict(color=REF, width=1))
 
         fig.update_layout(
-            barmode="stack", height=max(450, 28 * len(rows) + 140), bargap=0.25,
+            barmode="stack", height=max(360, 22 * len(rows) + 110), bargap=0.25,
             xaxis=dict(range=[0, 1.15], tickvals=[0, 0.25, 0.5, 0.75, 1],
                        tickformat=".0%", title="Share of incidents (%)"),
             yaxis=dict(tickfont=dict(size=10), tickmode="array", tickvals=names, ticktext=tick_text,
                        title="Crime type"),
             legend=dict(orientation="h", y=-0.12, yanchor="top", x=0),
-            margin=dict(l=10, r=10, t=40, b=90),   # no chart title, just room for the "Incidents" label
+            margin=dict(l=10, r=10, t=30, b=70),   # no chart title, just room for the "Incidents" label
         )
         fig.update_traces(textfont_size=11, cliponaxis=False)
         return fig
@@ -814,9 +905,9 @@ def server(input, output, session):
                            bordercolor=BASE, borderwidth=1, borderpad=10)
 
         fig.update_layout(title=dict(text=title, font_size=15),
-                          hovermode="x unified", height=450,
+                          hovermode="x unified", height=360,
                           legend=dict(orientation="h", y=1.02, yanchor="bottom", x=1, xanchor="right"),
-                          margin=dict(l=10, r=240, t=90, b=40))
+                          margin=dict(l=10, r=240, t=70, b=30))
         fig.update_xaxes(tickmode="array", tickvals=list(range(1, 13)),
                          ticktext=[m[:3] for m in MONTHS], title="Month", range=[0.5, 12.5])
         fig.update_yaxes(title="Incidents per month (count)", rangemode="tozero")
@@ -850,12 +941,12 @@ def server(input, output, session):
         tick_text = [f"<b><span style='color:{SELECT}'>{lab}</span></b>" if c else lab
                      for lab, c in zip(labels, chosen)]
         fig.update_layout(
-            title=dict(text=title, font_size=14), height=450,
+            title=dict(text=title, font_size=14), height=380,
             xaxis=dict(title="Police district (sorted by arrest rate)", type="category",
                        tickmode="array", tickvals=labels, ticktext=tick_text, tickangle=0),
             yaxis=dict(title="Arrest rate (% of incidents)", tickformat=".0%",
                        range=[0, max(g["rate"].max() if len(g) else 0, 0.01) * 1.2]),
-            margin=dict(l=10, r=10, t=60, b=50))
+            margin=dict(l=10, r=10, t=50, b=40))
         return fig
 
     # ---------------- Q2: arrest rate over the years
@@ -903,7 +994,7 @@ def server(input, output, session):
                            text=f"*{PARTIAL_MONTH[0]} is a partial year (through {last_date:%b} {last_date.day})",
                            font=dict(size=10, color="#666"))
         fig.update_layout(
-            title=dict(text=title, font_size=15), height=420, hovermode="x unified",
+            title=dict(text=title, font_size=15), height=340, hovermode="x unified",
             legend=dict(orientation="h", y=1.02, yanchor="bottom", x=1, xanchor="right"),
             xaxis=dict(title="Year", tickmode="array", tickvals=years,
                        ticktext=[f"{y}*" if y == PARTIAL_MONTH[0] else str(y) for y in years]),
@@ -912,7 +1003,7 @@ def server(input, output, session):
                        range=[0, min(max(rate.max() if len(valid) else 0,
                                          base.max() if base is not None and base.notna().any() else 0,
                                          0.01) * 1.2, 1.05)]),
-            margin=dict(l=10, r=150, t=90, b=70))
+            margin=dict(l=10, r=150, t=70, b=60))
         return fig
 
     # ---------------- Q3: incidents per district, sorted
@@ -934,11 +1025,11 @@ def server(input, output, session):
             text=text, textposition="outside", cliponaxis=False, textfont_size=10,
             hovertext=hover, hoverinfo="text"))
         fig.update_layout(
-            height=600,
+            height=440,
             xaxis=dict(title="Number of incidents (count)", range=[0, max(counts.max(), 1) * 1.3]),
             yaxis=dict(title="Police district", tickmode="array", tickvals=names, ticktext=tick_text,
                        tickfont=dict(size=10)),
-            margin=dict(l=10, r=20, t=20, b=50))
+            margin=dict(l=10, r=20, t=10, b=40))
         return fig
 
     # ---------------- Q3: what kinds of places
@@ -955,11 +1046,11 @@ def server(input, output, session):
             hovertext=[f"<b>{nm}</b><br>{c:,} incidents ({v:.1%})" for nm, c, v in zip(names, top, share)],
             hoverinfo="text"))
         fig.update_layout(
-            height=600,
+            height=440,
             xaxis=dict(title="Share of incidents (%)", tickformat=".0%",
                        range=[0, (share.max() if len(share) else 0.1) * 1.25]),
             yaxis=dict(title="Type of place", tickfont=dict(size=10)),
-            margin=dict(l=10, r=20, t=20, b=50))
+            margin=dict(l=10, r=20, t=10, b=40))
         return fig
 
     # reset button puts every input back to its default
