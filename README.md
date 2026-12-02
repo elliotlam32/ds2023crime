@@ -1,6 +1,10 @@
 # ds2023crime
 public repo for group project. 
 
+binder_repository
+
+https://github.com/elliotlam32/ds2023_crime_binder
+
 binder url
 
 https://mybinder.org/v2/gh/elliotlam32/ds2023_crime_binder/HEAD?urlpath=voila%2Frender%2Fvoila_playground.ipynb 
