@@ -5,6 +5,10 @@ binder_repository
 
 https://github.com/elliotlam32/ds2023_crime_binder
 
+canva infographic
+
+https://canva.link/nflqehlfnyz1cdx
+
 binder url
 
 https://mybinder.org/v2/gh/elliotlam32/ds2023_crime_binder/HEAD?urlpath=voila%2Frender%2Fvoila_playground.ipynb 
